@@ -1,0 +1,16 @@
+# Fichiers temporaires des éditeurs
+*.swp
+*~
+
+# Dossiers de configuration des éditeurs
+.vscode/
+.idea/
+
+# Fichiers parasites des systèmes d'exploitation
+.DS_Store
+Thumbs.db
+
+# Secrets : ne jamais versionner
+*.pem
+*.key
+.env
