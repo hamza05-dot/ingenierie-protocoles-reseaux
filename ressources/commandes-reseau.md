@@ -9,6 +9,11 @@ Légende : **[Cours]** = vient des slides de la professeure ; **[Ajout]** = expl
 
 - [Routage (IOS Cisco)](#routage-ios-cisco)
   - [show ip route](#show-ip-route)
+- [OSPF (IOS Cisco)](#ospf-ios-cisco)
+  - [show ip protocols](#show-ip-protocols)
+  - [show ip ospf neighbor](#show-ip-ospf-neighbor)
+  - [show ip ospf database](#show-ip-ospf-database)
+  - [router-id](#router-id)
 
 ---
 
@@ -85,3 +90,99 @@ S    192.168.3.0/24 [1/0] via 192.168.2.2
 - Chercher un réseau **connecté** dont l'interface est **down** : il n'apparaît pas dans la table. Vérifier d'abord l'état de l'interface.
 - Confondre `C` (réseau branché sur le routeur) et `S` (réseau distant, atteint via un routeur voisin).
 - Oublier que `[1/0]` se lit **[DA/Métrique]** : le `1` n'est pas un nombre de sauts.
+
+---
+
+## OSPF (IOS Cisco)
+
+Les trois bases de données d'OSPF [Cours] ont chacune leur commande de consultation :
+
+| Base de données | Aussi appelée | Commande |
+|---|---|---|
+| Contiguïté | Table de voisinage | `show ip ospf neighbor` |
+| États de liens (LSDB) | Table topologique | `show ip ospf database` |
+| Réacheminement | Table de routage | `show ip route` |
+
+### show ip protocols
+
+**Syntaxe**
+
+```
+R1# show ip protocols
+```
+
+**Rôle** [Cours] : afficher les paramètres du protocole de routage actif. Le cours l'utilise pour **lire le Router ID** d'un routeur OSPF.
+
+**Exemple de sortie** [Cours, slide « Identifiant d'un routeur »]
+
+```
+R1# show ip protocols
+Routing Protocol is "ospf 1"
+  Outgoing update filter list for all interfaces is not set
+  Incoming update filter list for all interfaces is not set
+  Router ID 192.168.10.5
+  Number of areas in this router is 1. 1 normal 0 stub 0 nssa
+  ...résultat omis...
+```
+
+**Lecture de la sortie**
+
+| Ligne | Signification |
+|---|---|
+| `Routing Protocol is "ospf 1"` | Le protocole actif est OSPF, identifié par le numéro de processus `1` |
+| `Router ID 192.168.10.5` | **Identifiant du routeur** utilisé par OSPF (une adresse IP) |
+| `Number of areas in this router is 1. 1 normal 0 stub 0 nssa` | Le routeur appartient à **1 aire** de type normal. Les types `stub` et `nssa` ne sont pas expliqués dans le cours. |
+
+**Comment le Router ID est choisi** [Cours], par ordre de priorité :
+
+1. l'adresse configurée avec la commande `router-id` d'OSPF ;
+2. sinon, l'adresse IP **la plus élevée** parmi les interfaces de **bouclage** (*loopback*) ;
+3. sinon, l'adresse IP **active la plus élevée** parmi les **interfaces physiques**.
+
+**Erreur fréquente** [Ajout] : croire qu'on prend toujours l'adresse la plus élevée. Une loopback passe **avant** les interfaces physiques, même avec une adresse plus petite.
+
+### show ip ospf neighbor
+
+**Syntaxe**
+
+```
+R1# show ip ospf neighbor
+```
+
+**Rôle** [Cours] : afficher la **table de voisinage** (base de contiguïté) : les routeurs voisins avec lesquels une **communication bidirectionnelle** est établie. Cette table est **unique pour chaque routeur**.
+
+**Ce qu'on y lit** [Ajout] : le cours ne donne pas d'exemple de sortie. D'après le fonctionnement d'IOS Cisco, on y trouve en général l'**ID du voisin**, sa **priorité**, son **état** (Down, Init, 2-Way, ExStart, Exchange, Loading, Full), le temps **Dead** restant, l'**adresse** du voisin et l'**interface** de connexion. Vérifie les colonnes exactes sur ton routeur ou dans Packet Tracer avant de les citer.
+
+**Lien avec le cours** : l'état affiché correspond aux **7 états d'une contiguïté** (Down, Init, Two-Way, ExStart, Exchange, Loading, Full). Un voisin en **Full** est « entièrement contigu » (*Fully Adjacent*).
+
+### show ip ospf database
+
+**Syntaxe**
+
+```
+R1# show ip ospf database
+```
+
+**Rôle** [Cours] : afficher la **base de données d'états de liens** (**LSDB**, table topologique) : la **carte du réseau** construite à partir des LSA reçus. Elle est **identique pour tous les routeurs d'une même zone**.
+
+**Ce qu'on y lit** [Ajout] : le cours ne donne pas d'exemple de sortie. En général, la commande regroupe les LSA **par aire** et par type. Vérifie le format exact sur ton routeur avant de le citer.
+
+**Lien avec le cours** : un routeur qui appartient à plusieurs aires (un **ABR**) garde **une LSDB par aire**, donc la commande affiche plusieurs blocs.
+
+### router-id
+
+**Rôle** [Cours] : définir **manuellement** le Router ID d'un routeur OSPF. C'est la **priorité 1** pour choisir l'identifiant.
+
+**Syntaxe** [Ajout] : les slides citent la commande `router-id` sans montrer la syntaxe complète. Sur Cisco IOS, elle se saisit dans le mode de configuration du processus OSPF :
+
+```
+R1(config)# router ospf 1
+R1(config-router)# router-id 1.1.1.1
+```
+
+- `router ospf 1` : ouvre la configuration du processus OSPF numéro 1 (le numéro est local au routeur).
+- `router-id 1.1.1.1` : fixe l'identifiant à `1.1.1.1`.
+
+**À vérifier** : confirme la syntaxe dans ton TP ou ton Packet Tracer avant de la citer comme venant du cours.
+
+**Vérification du résultat** : `show ip protocols` affiche la ligne `Router ID`.

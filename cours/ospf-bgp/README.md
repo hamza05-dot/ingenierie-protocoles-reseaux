@@ -1,8 +1,8 @@
-# Routage : généralités
+# Routage et OSPF
 
 **Matière** : Ingénierie des Protocoles Réseaux (Tek-Up, ING-4)
 **Source** : cours de Hanen Bouhadda (fichier `Ingenierie_des_protocoles_reseaux-OSPF-BGP.md`)
-**Périmètre** : première partie du cours (généralités du routage). Les parties **OSPF** et **BGP** auront leur propre section, ajoutée quand nous les aurons étudiées.
+**Périmètre** : partie 1 (généralités du routage, sections 1 à 11) et partie 2 (**OSPF**, sections 12 à 24). La partie **BGP** sera ajoutée quand nous l'aurons étudiée.
 
 Légende : **[Cours]** = contenu des slides ; **[Ajout]** = explication complémentaire qui n'est pas dans les slides.
 
@@ -18,7 +18,11 @@ Légende : **[Cours]** = contenu des slides ; **[Ajout]** = explication complém
 - lire un `show ip route` et la notation **[DA/Métrique]** ;
 - expliquer le rôle de la **passerelle par défaut** ;
 - décrire le fonctionnement d'un **protocole de routage dynamique** ;
-- classer les protocoles : **IGP / EGP**, **vecteur de distance / états de liens**.
+- classer les protocoles : **IGP / EGP**, **vecteur de distance / états de liens** ;
+- calculer un **coût OSPF** et décrire les **trois bases de données**, l'algorithme **SPF** et les **5 messages** ;
+- décrire les **7 états d'une contiguïté** et la **synchronisation** des bases ;
+- déterminer un **Router ID** et distinguer **ABR, BR, IR, ASBR** ;
+- expliquer le rôle du **DR/BDR** et réaliser leur **élection**.
 
 ---
 
@@ -347,4 +351,419 @@ Le **routage dynamique** automatise la découverte, la mise à jour, le choix et
 
 ---
 
-*Prochaines sections à ajouter : OSPF (coût, Hello, états d'adjacence, Router ID, aires, DR/BDR) et BGP (eBGP/iBGP, messages, automate).*
+# Partie 2 : OSPF
+
+## 12. Le protocole OSPF
+
+**Carte d'identité [Cours]**
+
+- Protocole de routage **à états de liens**.
+- Routage **IGP** : interne à un **système autonome**.
+- Routage **hiérarchisé** : un AS est découpé en **zones ou aires** (*areas*). Une aire est un ensemble de **réseaux contigus** qui se comporte comme **un réseau indépendant**.
+- Métrique basée sur la **bande passante** : **Coût(lien) = BP(référence) / BP(lien)**, avec BP(référence) = **10⁸ bits/s** par défaut.
+- Le coût d'une route est la **valeur cumulée** des coûts depuis le routeur jusqu'au réseau de destination.
+
+**Fonctionnalités [Cours]** : *sans classe, efficace, convergence rapide, évolutif, sécurisé*. Le cours donne seulement ces cinq mots.
+
+**Liens avec ce qu'on a vu [Ajout]** (mon rapprochement, pas une phrase du cours) :
+
+| Fonctionnalité | Exemple tiré du cours |
+|---|---|
+| Sans classe | Un masque accompagne les adresses (champ *Network Mask* du Hello, routes en `/16`) |
+| Efficace | DBD (liste abrégée), LSR (ce qui manque), mises à jour incrémentielles, DR |
+| Convergence rapide | LSA envoyés immédiatement après un changement, chaque routeur recalcule seul |
+| Évolutif | Découpage en aires |
+| Sécurisé | Champs *AuType* et *Authentication* de l'en-tête OSPF |
+
+**[Ajout]** OSPF = *Open Shortest Path First*.
+
+---
+
+## 13. Routage hiérarchique : les aires
+
+**Problème d'un grand réseau [Cours]** : un *overhead* du trafic dû au transit des informations de routage, des calculs de route longs (CPU) et un besoin important de RAM.
+
+**Solution [Cours]** : découper le réseau en **aires**, reliées par une **dorsale (backbone)**. Pour chaque aire :
+
+- la table des liaisons (*Link State*) ne contient que **les liaisons de l'aire** ;
+- le protocole d'**inondation s'arrête aux frontières** de l'aire ;
+- les routeurs ne calculent que les **routes internes** de l'aire ;
+- des *border routers* appartiennent à plusieurs aires (**aire et backbone** en général) et transmettent les **informations récapitulatives** des aires qu'ils relient.
+
+```
+                 Area 0 (Backbone)
+                /                 \
+           [ABR1]                 [ABR2]
+             |                       |
+          Area 1                  Area 2
+```
+
+**Règle des LSDB [Cours]** : les routeurs de zones différentes ont des LSDB **différentes** ; tous les routeurs d'une même zone ont la **même** LSDB.
+
+**Erreur fréquente** [Ajout] : confondre **AS** (domaine administré par un seul administrateur) et **aire** (sous-ensemble d'un AS).
+
+---
+
+## 14. Le coût OSPF
+
+**Formule [Cours]** : `Coût = 10⁸ / bande passante du lien (en bits/s)`
+
+| Type d'interface | Bande passante (bits/s) | Coût |
+|---|---|---|
+| 10 Gigabit Ethernet | 10 000 000 000 | 1 |
+| Gigabit Ethernet | 1 000 000 000 | 1 |
+| Fast Ethernet | 100 000 000 | 1 |
+| Ethernet | 10 000 000 | 10 |
+| Série 1,544 Mbit/s | 1 544 000 | 64 |
+| Série 128 kbit/s | 128 000 | 781 |
+| Série 64 kbit/s | 64 000 | 1562 |
+
+**Observations**
+
+- Plus le lien est **rapide**, plus le coût est **faible**.
+- **10 Gigabit, Gigabit et Fast Ethernet** ont le même coût (1) **à cause de la bande passante de référence par défaut** [Cours] : le calcul donne 1, 0,1 et 0,01.
+- La bande passante de référence **peut être réglée** [Cours] pour mieux distinguer les liens rapides.
+- Le coût d'une **route** est la **somme** des coûts des liens traversés. Exemple : Ethernet (10) + série 1,544 Mbit/s (64) = **74**.
+- **Troncature** : la table du cours garde la **partie entière** (64,77 donne 64 ; 1562,5 donne 1562) [déduit de la table du cours]. Quand le résultat est inférieur à 1, on retient **1** [Ajout].
+
+**Erreur fréquente** : penser qu'OSPF **compte les sauts**. Il **additionne les coûts** : un chemin à 3 liens rapides (3 × 1) peut coûter moins qu'un seul lien lent (64).
+
+---
+
+## 15. Composants d'OSPF : les trois bases de données et SPF
+
+**Les trois bases [Cours]**
+
+| Base | Aussi appelée | Contenu | Portée |
+|---|---|---|---|
+| **Contiguïté** | Table de voisinage | Routeurs voisins avec communication **bidirectionnelle** | **Unique** pour chaque routeur |
+| **États de liens (LSDB)** | Table topologique | Informations sur **tous les autres routeurs** : la **carte** | **Identique** dans une même zone |
+| **Réacheminement** | Table de routage | Routes **calculées** par un algorithme sur la LSDB | **Unique** pour chaque routeur |
+
+Commandes : `show ip ospf neighbor`, `show ip ospf database`, `show ip route` (voir `ressources/commandes-reseau.md`).
+
+**L'algorithme SPF de Dijkstra [Cours]**
+
+- Basé sur le **coût cumulé** pour atteindre une destination.
+- Il crée une **arborescence SPF** : le routeur se place **à la racine** et calcule le plus court chemin vers chaque nœud.
+- Les meilleurs chemins sont insérés dans la base de réacheminement, d'où sort la table de routage.
+
+**Exemple travaillé [Ajout]** (coût 10 sur chaque lien entre routeurs, 1 vers C) :
+
+```
+ R1 --10-- R2 --10-- R3 --1-- C
+ |                   |
+10                  10
+ |                   |
+ R4 --10-- R5 -------+
+```
+
+Arbre SPF de R1 : R2 (10), R4 (10), R3 (20 via R2), R5 (20 via R4), C (21).
+Si le lien R1-R2 tombe : R4 (10), R5 (20), R3 (30), C (31) et R2 (40, via R3).
+
+**Idées à retenir** : chaque routeur construit **son propre arbre**, avec **lui-même à la racine**, à partir de la **même LSDB**. C'est pourquoi la LSDB est identique et la table de routage unique.
+
+**Précision [Ajout]** : la slide SPF dit que le routeur « crée la table topologique à l'aide des résultats SPF », alors que la slide précédente place la LSDB en **entrée** et la table de routage en **sortie**. J'ai suivi la seconde lecture ; à confirmer auprès de la professeure.
+
+**LSA, LSU, LSDB : ne pas confondre [Ajout]**
+
+| Terme | C'est... |
+|---|---|
+| **LSA** | **Une information** : l'état et le coût d'un lien |
+| **LSU** | Le **paquet** qui transporte des LSA |
+| **LSDB** | **La base** où l'on range tous les LSA : la carte |
+
+---
+
+## 16. Les 5 messages OSPF
+
+| Message | Nom complet | Rôle [Cours] |
+|---|---|---|
+| **Hello** | Hello | Établir puis **maintenir la contiguïté** |
+| **DBD** | Database Description | **Liste abrégée** de la LSDB de l'expéditeur ; contrôle la synchronisation |
+| **LSR** | Link-State Request | **Demande plus d'informations** sur une entrée de la DBD |
+| **LSU** | Link-State Update | **Répond aux LSR** et annonce de nouvelles informations ; contient des **LSA** (sept types) |
+| **LSAck** | Link-State Acknowledgement | **Confirme la réception** d'un LSU |
+
+**Précision [Cours, slide « Synchronisation »]** : chaque DBD doit lui aussi être **acquitté par un LSAck**.
+
+**Ordre dans Loading** : **LSR**, puis **LSU**, puis **LSAck**. On ne peut pas répondre (LSU) avant qu'on ait demandé (LSR).
+
+**Analogie [Ajout]** : Hello = « bonjour » ; DBD = la liste des titres ; LSR = « envoie-moi celui-là » ; LSU = le livre ; LSAck = « bien reçu ».
+
+---
+
+## 17. Conditions de contiguïté et paquet Hello
+
+**Conditions [Cours]** : deux routeurs deviennent voisins **si et seulement si** ces trois paramètres sont identiques :
+
+| Paramètre | Condition |
+|---|---|
+| Intervalle **Hello** | R1 = R2 |
+| Intervalle **Dead** | R1 = R2 |
+| **Type de réseau** | R1 = R2 |
+
+**Les minuteurs [Cours]**
+
+| Minuteur | Rôle |
+|---|---|
+| **Hello Time** | **Fréquence** d'envoi des Hello. Par défaut : **10 s** sur les segments à accès multiple et point à point, **30 s** sur les autres |
+| **Dead Time** | Durée d'attente d'un Hello avant de déclarer le voisin **hors service** ; **réinitialisé** à chaque Hello reçu |
+
+**[Ajout]** Un Hello qui arrive en retard mais avant la fin du Dead Time ne fait pas tomber le voisin, et ne change pas le Hello Time **configuré** : les routeurs comparent les valeurs **annoncées dans le paquet**.
+
+**Le paquet Hello [Cours]**
+
+- Paquet **de type 1**, envoyé **périodiquement** sur toutes les interfaces.
+- Adresse de multidiffusion **224.0.0.5** (tous les routeurs OSPF IPv4) ; seuls les routeurs **OSPFv2** le traitent.
+- Rôles : **découvrir** des voisins, **annoncer** les paramètres à accorder, **choisir le DR et le BDR** (réseaux à accès multiple Ethernet ; pas nécessaire sur les liens point à point).
+
+| Partie | Champs |
+|---|---|
+| **En-tête OSPF** | Version, **Type = 1**, Packet Length, **Router ID**, **Area ID**, Checksum, AuType, Authentication |
+| **Données Hello** | Network Mask, **Hello Interval**, Option, Router Priority, **Dead Interval**, Designated Router, Backup Designated Router, **List of Neighbor(s)** |
+
+Quand un routeur reçoit un Hello dont le **Router ID n'est pas dans sa liste de voisins**, il **tente d'établir une contiguïté** avec l'expéditeur [Cours].
+
+**Remarque** : la troisième condition (type de réseau) n'apparaît pas dans la liste des champs du Hello donnée par la slide.
+
+---
+
+## 18. Fonctionnement d'OSPF en 3 phases
+
+1. **Échange de Hello** : si un voisin est présent, le routeur tente d'établir une **contiguïté** [Cours].
+2. **Échange de LSA** : les LSA contiennent **l'état et le coût** de chaque lien **connecté directement** ; ils sont envoyés aux voisins contigus, qui les **diffusent immédiatement** à leurs autres voisins, jusqu'à ce que **tous les routeurs de la zone** aient **tous** les LSA [Cours].
+3. **Arborescence SPF** : les meilleurs chemins sont insérés dans la **table de routage** [Cours].
+
+```
+ Phase 1            Phase 2               Phase 3
+ Hello        →     échange des LSA   →   arbre SPF
+ (voisins)          (LSDB identique)       (table de routage)
+```
+
+**Exemple de table calculée par R1 [Cours]**
+
+| Destination | Chemin le plus court | Coût |
+|---|---|---|
+| 10.5.0.0/16 | R1 → R2 | 22 |
+| 10.6.0.0/16 | R1 → R3 | 7 |
+| 10.7.0.0/16 | R1 → R3 | 15 |
+| 10.8.0.0/16 | R1 → R3 → R4 | 17 |
+| 10.9.0.0/16 | R1 → R2 | 30 |
+| 10.10.0.0/16 | R1 → R3 → R4 | 25 |
+| 10.11.0.0/16 | R1 → R3 → R4 → R5 | 27 |
+
+---
+
+## 19. Les 7 états d'une contiguïté
+
+| N° | État | Description [Cours] | Illustration |
+|---|---|---|---|
+| 1 | **Down** | Aucun Hello reçu ; le routeur envoie des Hello | Aucun paquet |
+| 2 | **Init** | Hello reçus du voisin, avec l'ID du routeur expéditeur | R1 envoie un Hello : `Router ID 1.1.1.1`, `Neighbor(s) RID: Null` |
+| 3 | **Two-Way** | Communication **bidirectionnelle** ; choix du DR et du BDR sur accès multiple | R2 répond avec `Neighbor(s) RID: [1.1.1.1]` |
+| 4 | **ExStart** | Sur les réseaux point à point, les routeurs décident **qui initie** l'échange de DBD et le **numéro de séquence** initial | « I'll be the master » / « No, I'll be the master » |
+| 5 | **Exchange** | Échange de **DBD**. Si d'autres informations sont nécessaires : Loading, sinon **Full** | DBD dans les deux sens |
+| 6 | **Loading** | **LSR et LSU** pour les informations supplémentaires ; routes traitées par **SPF** | LSR, LSU, LSAck |
+| 7 | **Full** | LSDB **entièrement synchronisée** (*Fully Adjacent Neighbors*) | Fully Adjacent Neighbors |
+
+```
+ Exchange  : DBD
+     |
+     |-- il manque des infos ? --oui--> Loading : LSR + LSU  --> Full
+     |
+     `-- non ------------------------------------------------> Full
+```
+
+**À retenir** : Down, Init, Two-Way = **se connaître** ; ExStart, Exchange, Loading = **se synchroniser** ; Full = **prêts**. Loading est **facultatif**.
+
+**Erreur fréquente** : *Full* veut dire que la LSDB est **synchronisée** avec ce voisin, pas que le routeur a déjà toutes les routes de sa table de routage.
+
+---
+
+## 20. L'identifiant du routeur (Router ID)
+
+Un Router ID est **une adresse IP**, choisie selon cet ordre de priorité [Cours] :
+
+1. l'adresse configurée avec la commande **`router-id`** ;
+2. sinon, l'adresse la plus élevée parmi les interfaces de **bouclage (loopback)** ;
+3. sinon, l'adresse **active la plus élevée** parmi les **interfaces physiques**.
+
+Vérification : `show ip protocols`, ligne `Router ID`.
+
+**Exemple [Ajout]** : Loopback0 = 1.1.1.1, interfaces physiques 192.168.10.5 et 10.0.0.1. Sans `router-id` configuré : **1.1.1.1** (règle 2), même si 192.168.10.5 est plus grande.
+
+**Erreur fréquente** : « la plus élevée » ne vaut qu'**à l'intérieur d'une même règle**. Une loopback passe avant les interfaces physiques.
+
+---
+
+## 21. Classification des routeurs OSPF
+
+| Type | Nom | Définition [Cours] |
+|---|---|---|
+| **ABR** | *Area Border Router* (inter-zones) | Appartient à **plusieurs aires** ; maintient **une base de topologie par aire** |
+| **BR** | *Backbone Router* (intra-zone fédérateur) | Routeur de l'**area 0** |
+| **IR** | *Internal Router* (intra-zone interne) | Routeur **interne à une zone** |
+| **ASBR** | *Autonomous System Boundary Router* | Routeur **frontière de l'AS**, apprend les routes **extérieures** (par EGP, BGP...) |
+
+**Area 0** : la **dorsale (backbone)**. Les aires sont reliées par elle, et les ABR sont en général **entre une aire et la dorsale** [Cours].
+
+**Mémo [Ajout]** : **A**rea (ABR) contre **AS** (ASBR). Un pays (l'AS) découpé en régions (aires) : IR = habitant d'une région, ABR = poste-frontière entre régions, BR = routeur de la capitale, ASBR = poste-frontière du pays.
+
+**Question non tranchée par le cours** : un même routeur peut-il être ABR et BR à la fois ? À demander à la professeure.
+
+---
+
+## 22. Synchronisation des bases de données
+
+Processus **en trois étapes** [Cours] :
+
+1. **Décider du premier routeur** : le routeur avec l'**ID de routeur le plus élevé** envoie son DBD en premier.
+2. **DBD Exchange** : autant que nécessaire ; l'autre routeur **acquitte chaque DBD par un LSAck**.
+3. **Envoyer un LSR** : chaque routeur compare les informations DBD avec sa LSDB locale ; si le DBD contient des informations **plus récentes**, il passe à **Loading**.
+
+Quand tous les LSR sont satisfaits : état **Full**. Les **LSU** sont ensuite envoyés :
+
+- en cas de **modification** détectée (mises à jour **incrémentielles**) ;
+- **toutes les 30 minutes**.
+
+---
+
+## 23. Le DR et le BDR
+
+**Pourquoi un DR ? [Cours]** Les réseaux à accès multiple posent deux problèmes pour l'inondation des LSA :
+
+1. **trop de contiguïtés** : un réseau Ethernet peut relier plusieurs routeurs ; une contiguïté avec chacun donnerait un nombre excessif de LSA ;
+2. **diffusion massive de LSA** à chaque initialisation ou changement de topologie.
+
+**Formule [Cours]** : nombre de contiguïtés = **n (n − 1) / 2**.
+
+| Routeurs (n) | Contiguïtés |
+|---|---|
+| 2 | 1 |
+| 5 | **10** |
+| 6 | 15 |
+| 8 | 28 |
+
+**Les rôles [Cours]**
+
+| Rôle | Description |
+|---|---|
+| **DR** | **Point de collecte et de distribution** des LSA |
+| **BDR** | **Remplaçant** du DR en cas de panne |
+| **DROTHER** | Tous les autres routeurs (ni DR ni BDR) |
+
+Le DR sert **uniquement pour la diffusion des LSA** ; pour tous les autres paquets, le routeur utilise **le meilleur saut suivant de la table de routage** [Cours]. La slide ne précise pas le sort des Hello, DBD, LSR et LSAck sur un segment à accès multiple.
+
+**Sélection [Cours]**
+
+1. **DR** : priorité d'interface OSPF la **plus élevée** ; **BDR** : la **deuxième** plus élevée.
+2. La priorité est un nombre de **0 à 255** ; un routeur de **priorité 0 ne peut pas devenir DR**.
+3. En cas d'**égalité** de priorité, le routeur avec l'**ID le plus élevé** est DR, le deuxième est BDR.
+
+**Exemple travaillé [Ajout]** :
+
+| Routeur | Priorité | ID | Résultat |
+|---|---|---|---|
+| 1 | 20 | 1.1.1.1 | **BDR** (égalité de priorité avec le 2, ID plus petit) |
+| 2 | 20 | 9.9.9.9 | **DR** |
+| 3 | 10 | 5.5.5.5 | DROTHER |
+| 4 | 0 | 8.8.8.8 | DROTHER (ne peut pas être DR) |
+
+**Hors cours [Ajout]** : dans le standard OSPF, la priorité par défaut vaut 1 et un DR déjà élu n'est pas remplacé par un nouveau routeur de priorité plus élevée. À ne pas citer comme venant de la professeure.
+
+**Erreur fréquente** : choisir le DR par le Router ID. L'**ID n'intervient qu'en cas d'égalité de priorité**. Le DR ne transporte **pas** le trafic de données.
+
+---
+
+## 24. Commandes OSPF
+
+Voir la fiche détaillée : [`ressources/commandes-reseau.md`](../../ressources/commandes-reseau.md).
+
+| Commande | Rôle |
+|---|---|
+| `show ip protocols` | Protocole actif, **Router ID** |
+| `show ip ospf neighbor` | **Table de voisinage** |
+| `show ip ospf database` | **LSDB** (carte) |
+| `show ip route` | **Table de routage** |
+| `router-id` | Fixe le Router ID manuellement |
+
+---
+
+## Erreurs fréquentes et confusions (OSPF)
+
+| Confusion | Correction |
+|---|---|
+| OSPF compte les sauts | Il **additionne les coûts** (bande passante) |
+| Gigabit coûte moins que Fast Ethernet | Même coût (1) avec la référence par défaut |
+| LSA = LSU = LSDB | LSA = information ; LSU = paquet ; LSDB = base |
+| La table de routage est identique dans une aire | La **LSDB** l'est ; la table de routage est **unique** |
+| Un seul paramètre suffit pour être voisins | Il faut **les trois** : Hello, Dead, type de réseau |
+| Down = voisin en panne | Down est aussi l'**état de départ** |
+| Full = routes calculées | Full = LSDB **synchronisée** |
+| Le DR transporte les données | Le DR gère les **LSA** seulement |
+| Le DR est choisi par l'ID | D'abord la **priorité**, puis l'**ID** en cas d'égalité |
+| ABR = ASBR | ABR : entre aires ; ASBR : frontière de l'**AS** |
+| Priorité 0 = priorité la plus forte | **0 = ne peut pas être DR** |
+
+---
+
+## Points à retenir pour l'examen (OSPF)
+
+- OSPF = **IGP**, **états de liens**, **hiérarchisé en aires** ; 5 fonctionnalités : **sans classe, efficace, convergence rapide, évolutif, sécurisé**.
+- Coût = **10⁸ / BP du lien** ; coût d'une route = **somme** ; Gigabit = Fast Ethernet = **1**.
+- **3 bases** : contiguïté, LSDB, réacheminement ; **SPF de Dijkstra**, routeur à la **racine**.
+- **5 messages** : Hello, DBD, LSR, LSU, LSAck ; Loading : **LSR, puis LSU, puis LSAck**.
+- Voisins : **Hello, Dead, type de réseau** identiques ; Hello **10 s** (accès multiple et point à point) ou **30 s** ; Hello envoyé à **224.0.0.5**.
+- **7 états** : Down, Init, Two-Way, ExStart, Exchange, Loading, Full.
+- **Router ID** : `router-id`, puis loopback la plus élevée, puis interface physique active la plus élevée.
+- **ABR, BR, IR, ASBR** ; **area 0 = dorsale**.
+- Synchronisation : **ID le plus élevé** envoie son DBD en premier ; LSU à **chaque modification** et **toutes les 30 minutes**.
+- DR : **n(n − 1)/2** ; DR, BDR, DROTHER ; priorité puis ID ; **priorité 0 = jamais DR**.
+
+---
+
+## Questions de révision (OSPF)
+
+1. OSPF est-il un IGP ou un EGP, à vecteur de distance ou à états de liens ?
+2. Quelle est la formule du coût OSPF, et quelle est la bande passante de référence par défaut ?
+3. Quel est le coût d'une route qui traverse un Ethernet (10 Mbit/s) puis une liaison série à 1,544 Mbit/s ?
+4. Pourquoi Fast Ethernet et Gigabit Ethernet ont-ils le même coût par défaut ?
+5. Quelles sont les trois bases de données d'OSPF, et laquelle est identique dans une aire ?
+6. Où se place le routeur dans l'arborescence SPF ?
+7. Quels sont les cinq messages OSPF, et dans quel ordre apparaissent LSR, LSU et LSAck à l'état Loading ?
+8. Quelles trois conditions pour que deux routeurs deviennent voisins ?
+9. Quels sont les sept états d'une contiguïté, dans l'ordre ?
+10. Un routeur a Loopback0 = 10.1.1.1 et des interfaces physiques 192.168.1.1 et 172.16.0.1, sans `router-id`. Quel est son Router ID ?
+11. Quelle est la différence entre un ABR et un ASBR ?
+12. Combien de contiguïtés faut-il pour 6 routeurs sans DR ?
+13. Un routeur de priorité 0 peut-il devenir DR ?
+14. Sur un segment : R1 (priorité 5, ID 3.3.3.3), R2 (priorité 5, ID 1.1.1.1), R3 (priorité 100, ID 2.2.2.2). Qui est DR, qui est BDR ?
+
+### Réponses
+
+1. **IGP**, à **états de liens**.
+2. **Coût = BP(référence) / BP(lien)**, BP(référence) = **10⁸ bits/s**.
+3. **10 + 64 = 74**.
+4. Parce que, avec la **bande passante de référence par défaut**, le calcul donne 1, 0,1 et 0,01 ; OSPF ne distingue pas ces liens. On peut régler la référence.
+5. **Contiguïté** (voisinage), **LSDB** (états de liens), **réacheminement** (table de routage). La **LSDB** est identique dans une même aire.
+6. **À la racine**.
+7. Hello, DBD, LSR, LSU, LSAck. À Loading : **LSR**, puis **LSU**, puis **LSAck**.
+8. Même **intervalle Hello**, même **intervalle Dead**, même **type de réseau**.
+9. Down, Init, Two-Way, ExStart, Exchange, Loading, Full.
+10. **10.1.1.1** : la loopback passe avant les interfaces physiques.
+11. **ABR** : entre aires (plusieurs aires, une LSDB par aire). **ASBR** : frontière de l'AS, apprend des routes extérieures.
+12. 6 × 5 / 2 = **15**.
+13. **Non**.
+14. **R3 = DR** (priorité 100). **BDR** : parmi R1 et R2 (priorité 5), égalité : l'ID le plus élevé gagne, donc **R1 (3.3.3.3) = BDR**.
+
+---
+
+## Résumé de la partie OSPF
+
+OSPF est un protocole **IGP à états de liens**, **hiérarchisé en aires** reliées par la **dorsale (area 0)**. Sa métrique est un **coût** basé sur la **bande passante** (10⁸ / BP), additionné le long de la route. Les routeurs découvrent leurs voisins par des **Hello**, passent par les **7 états** jusqu'à **Full**, échangent des **LSA** (via **LSU**) pour construire une **LSDB identique dans l'aire**, puis calculent leurs routes avec l'algorithme **SPF** en se plaçant à la **racine** de l'arbre. Sur les réseaux à accès multiple, un **DR** (et un **BDR**) limite le nombre de contiguïtés et d'inondations ; il est choisi par **priorité**, puis par **Router ID**. Les routeurs se classent en **IR, ABR, BR et ASBR** selon leur position.
+
+---
+
+*Prochaine section à ajouter : BGP (réseaux BGP, eBGP/iBGP, messages, full mesh, route reflectors, automate à états finis, attributs, limitations).*
+
