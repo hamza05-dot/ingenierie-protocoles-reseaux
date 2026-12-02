@@ -17,8 +17,11 @@ Auteur : Hamza Arfaoui
 
 | Élément | État |
 |---|---|
-| Mise en place du dépôt | En cours |
-| Chapitre 1 | À faire |
+| Mise en place du dépôt | Terminé |
+| Routage et généralités (cours) | Terminé |
+| OSPF (cours) | Terminé |
+| TP OSPF | Terminé |
+| BGP (cours) | Terminé |
 
 ## Méthode de travail
 

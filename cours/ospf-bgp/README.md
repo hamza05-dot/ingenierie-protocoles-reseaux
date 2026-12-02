@@ -1,8 +1,8 @@
-# Routage et OSPF
+# Routage, OSPF et BGP
 
 **Matière** : Ingénierie des Protocoles Réseaux (Tek-Up, ING-4)
 **Source** : cours de Hanen Bouhadda (fichier `Ingenierie_des_protocoles_reseaux-OSPF-BGP.md`)
-**Périmètre** : partie 1 (généralités du routage, sections 1 à 11) et partie 2 (**OSPF**, sections 12 à 24). La partie **BGP** sera ajoutée quand nous l'aurons étudiée.
+**Périmètre** : partie 1 (généralités du routage, sections 1 à 11), partie 2 (**OSPF**, sections 12 à 24) et partie 3 (**BGP**, sections 25 à 34).
 
 Légende : **[Cours]** = contenu des slides ; **[Ajout]** = explication complémentaire qui n'est pas dans les slides.
 
@@ -23,6 +23,10 @@ Légende : **[Cours]** = contenu des slides ; **[Ajout]** = explication complém
 - décrire les **7 états d'une contiguïté** et la **synchronisation** des bases ;
 - déterminer un **Router ID** et distinguer **ABR, BR, IR, ASBR** ;
 - expliquer le rôle du **DR/BDR** et réaliser leur **élection**.
+- expliquer le rôle de **BGP**, la différence **eBGP / iBGP**, le fonctionnement sur **TCP 179** et les **5 messages** ;
+- expliquer la **non-transitivité d'iBGP**, le **full mesh** et les solutions (**route reflectors**, **confédérations**) ;
+- décrire les **6 états** de l'automate BGP ;
+- classer les **attributs** BGP (WM, WD, OT, ON) et distinguer **Local Preference** et **MED**.
 
 ---
 
@@ -765,5 +769,300 @@ OSPF est un protocole **IGP à états de liens**, **hiérarchisé en aires** rel
 
 ---
 
-*Prochaine section à ajouter : BGP (réseaux BGP, eBGP/iBGP, messages, full mesh, route reflectors, automate à états finis, attributs, limitations).*
+# Partie 3 : BGP
+
+## 25. Les réseaux BGP
+
+**Définition [Cours]** : **BGP** (*Border Gateway Protocol*) est le protocole de routage qui échange les informations de routage **entre différents réseaux (AS)**. C'est **toujours** le protocole de choix **entre FAI** et il est largement utilisé pour le **backbone Internet**.
+
+**Points du cours** :
+
+- le **système autonome (AS)** est la **pierre angulaire** de BGP : son **numéro unique** identifie un réseau qui a une politique de routage commune ;
+- BGP est conçu pour de **grands volumes** de routes et offre des possibilités étendues de **choix de la meilleure route** ;
+- l'extension **MP-BGP** (*Multiprotocol BGP*) permet d'échanger aussi des routes **IPv6** ;
+- deux versions : **iBGP** (*Interior*, à l'intérieur d'un AS) et **eBGP** (*Exterior*, entre deux AS).
+
+**Pourquoi pas OSPF entre AS ? [Ajout]** OSPF est un IGP : tous les routeurs partagent la **topologie complète** (LSDB). Entre deux organisations, personne ne veut exposer sa topologie interne. Avec BGP, un AS annonce seulement **les réseaux qu'il sait joindre** (préfixes) et **choisit ce qu'il annonce et ce qu'il accepte** (politique de routage).
+
+---
+
+## 26. Utilisation de BGP
+
+**[Cours]**
+
+- BGP sert surtout **entre opérateurs et FAI**.
+- Un utilisateur final avec **un seul FAI** n'a **pas besoin de BGP** : une **route par défaut** suffit.
+- Une entreprise connectée à **plusieurs FAI** (*multi-homing*) peut obtenir **son propre numéro d'AS** et ouvrir une **session BGP avec chaque fournisseur** (redondance).
+
+| Situation | Solution |
+|---|---|
+| 1 seul FAI | **Route par défaut** |
+| Plusieurs FAI (*multi-homing*) | **BGP** + **numéro d'AS propre** |
+
+---
+
+## 27. Fonctionnement : voisins et TCP 179
+
+**[Cours]**
+
+- Les voisins BGP (*neighbors* / *peers*) sont **configurés explicitement** sur **les deux** routeurs. Il n'y a **pas de découverte automatique** (contrairement aux Hello d'OSPF).
+- Ils communiquent par une **session TCP sur le port 179**, initiée par l'un des deux routeurs.
+- BGP est le **seul protocole de routage qui utilise TCP**.
+- **Pourquoi TCP ?** Connexion **fiable**, **contrôle d'erreurs**, **contrôle de flux**, **retransmission** des données perdues. BGP n'a donc pas à gérer lui-même la retransmission.
+
+**[Ajout]** OSPF fonctionne directement sur IP et RIP utilise UDP.
+
+---
+
+## 28. eBGP et iBGP
+
+| | **eBGP** (external) | **iBGP** (internal) |
+|---|---|---|
+| Entre | **AS différents** | Routeurs du **même AS** |
+| Liaison | Point à point ou réseau local | Dans l'AS |
+| Si le lien physique tombe | La **session tombe**, les préfixes appris sont **retirés** de la table | La session **reste active** s'il existe un **lien alternatif** et un **IGP** (ex. OSPF) |
+
+![AS 10, AS 20 et AS 30 : sessions e-BGP et i-BGP](figures/p50-messages-bgp-topologie.png)
+
+**Sur la figure [Cours]** : A–B et D–E sont des sessions **eBGP** (traits pleins) ; B–D, B–C et C–D sont des sessions **iBGP** (pointillés) dans l'AS 20. Les deux routeurs gris sont des **routeurs non-BGP** : ils n'ont aucune session BGP.
+
+**Précisions [Ajout]**
+
+- **BGP ne remplace pas l'IGP**. Dans l'AS 20, **tous** les routeurs font tourner l'IGP (OSPF) ; les routeurs bleus font **en plus** BGP. L'IGP porte les routes **internes** et permet aux voisins iBGP de se joindre ; iBGP porte les routes **externes** apprises par eBGP.
+- La slide ne dit pas pourquoi C est un routeur BGP alors que les deux autres routeurs du milieu ne le sont pas. La règle à retenir : **tout routeur BGP de l'AS doit être dans le full mesh iBGP**.
+
+---
+
+## 29. Les messages BGP
+
+| Message | Rôle [Cours] |
+|---|---|
+| **OPEN** | Envoyé **dès que la connexion TCP est établie** ; échange les **numéros d'AS** et **négocie les capacités** de chaque pair |
+| **KEEPALIVE** | Maintient la session ouverte ; envoyé toutes les **30 secondes** par défaut |
+| **UPDATE** | **Annonce** de nouvelles routes ou **retrait** de routes |
+| **NOTIFICATION** | **Fin de session** suite à une **erreur** |
+| **ROUTE-REFRESH** | Demande de **réannoncer des préfixes** après une modification de la politique de filtrage ; la capacité est **négociée dans l'OPEN** |
+
+**Temporisations [Cours]**
+
+- **3 KEEPALIVE consécutifs manqués** : le routeur est considéré en panne.
+- **90 secondes** sans UPDATE ni KEEPALIVE reçu : la session est **fermée** (3 × 30 = 90).
+
+**[Ajout]** Dans le standard, les 90 s sont un *hold time* négocié dans l'OPEN.
+
+---
+
+## 30. iBGP : non-transitivité et full mesh
+
+**Règle [Cours]** : une route **reçue par iBGP n'est pas transmise aux autres voisins iBGP** (iBGP n'est **pas transitif**).
+
+**Conséquence [Cours]** : tous les routeurs BGP d'un AS doivent avoir une **session directe entre eux** : c'est le **full mesh** (maillage complet).
+
+**Problème d'échelle [Cours]** : le nombre de sessions croît **comme le carré** du nombre de routeurs. **Formule [Ajout]** : **n (n − 1) / 2**.
+
+| Routeurs BGP (n) | Sessions iBGP |
+|---|---|
+| 3 | 3 |
+| 4 | 6 |
+| 8 | **28** |
+| 100 | 4950 |
+
+```text
+outside ──eBGP── R1 ──iBGP── R2 ──iBGP── R3
+R1 → R2 : possible          R2 → R3 : NON (route reçue par iBGP)
+Solution : session directe R1 ── R3 (full mesh)
+```
+
+**Ce qu'une route apprise peut devenir [Ajout]** (la slide ne donne que la règle iBGP → iBGP) :
+
+| Route apprise par... | Envoyée aux voisins iBGP ? | Envoyée aux voisins eBGP ? |
+|---|---|---|
+| **eBGP** | Oui | Oui |
+| **iBGP** | **Non** | Oui |
+
+C'est ainsi que, sur la figure, B apprend les routes de l'AS 10 par eBGP, les envoie à D par iBGP, et D peut les annoncer à E (AS 30) par eBGP.
+
+**Deux solutions [Cours]** : les **route reflectors** et les **confédérations**.
+
+---
+
+## 31. Route reflectors et confédérations
+
+![AS 100 avec sous-AS 65050 et 65100, route reflectors (RR), iBGP et eBGP](figures/p53-route-reflectors.png)
+
+**Route reflectors (RR) [Cours]**
+
+- Extension du protocole qui **réduit le nombre de connexions** dans un AS.
+- **Un seul** routeur (ou **deux** pour la redondance) ouvre des sessions avec tous les autres routeurs de son groupe.
+- Les autres routeurs (**clients**) n'ont besoin de se connecter **qu'à lui**.
+
+**Exemple chiffré [Ajout]** : 8 routeurs en full mesh = 28 sessions ; avec 1 RR et 7 clients = **7 sessions**. Le RR **réfléchit** (retransmet) les routes entre ses clients : il **brise la règle de non-transitivité**.
+
+**Confédérations [Cours]**
+
+- Utilisées dans les **très grands réseaux** : l'AS est **subdivisé en petits AS internes** (sous-AS ; sur la figure, 65050 et 65100 dans l'AS 100).
+- Dans un sous-AS, on utilise **iBGP** ; **eBGP est utilisé entre les confédérations**.
+- Elles peuvent être utilisées **avec** les route reflectors.
+- Elles sont **masquées** quand le préfixe est annoncé **en dehors** de l'AS principal.
+- Objectifs : **moins de sessions BGP** et **administration facilitée**.
+
+| | Route reflector | Confédération |
+|---|---|---|
+| Principe | Un routeur central, des **clients** | L'AS est **découpé en sous-AS** |
+| Visible de l'extérieur | Oui, un seul AS | Non, **masquée** |
+
+---
+
+## 32. L'automate à états finis
+
+**[Cours]** Chaque routeur implémente un **automate fini** de **6 états** et **13 événements**. Les états : **Idle, Connect, Active, OpenSent, OpenConfirm, Established**.
+
+![Automate à états finis de BGP](figures/p59-automate-bgp.png)
+
+| État | Comportement [Cours] | Suite |
+|---|---|---|
+| **Idle** | **Refuse** les connexions, n'alloue **aucune ressource**. À l'événement de démarrage : initialise les ressources, lance une connexion vers les voisins configurés, écoute sur le **port TCP 179** | → **Connect** ; erreur → **Idle** |
+| **Connect** | Attend l'établissement de la **connexion TCP**, puis envoie **OPEN** | → **OpenSent** ; erreur : attend un délai, continue d'écouter sur le 179 → **Active** |
+| **Active** | **Tente d'établir** la connexion TCP | Réussite : envoie OPEN (voir **Incohérence** ci-dessous) ; autre événement → **Idle** |
+| **OpenSent** | OPEN envoyé, **attend l'OPEN du voisin** | Pas d'erreur : envoie **KEEPALIVE** → **OpenConfirm** ; sinon **NOTIFICATION** → **Idle** |
+| **OpenConfirm** | Attend un **KEEPALIVE** | KEEPALIVE → **Established** ; NOTIFICATION reçue → **Idle** |
+| **Established** | Session établie : échange **UPDATE** et **KEEPALIVE** | NOTIFICATION → **Idle** |
+
+**Chemin normal** : Idle → Connect → OpenSent → OpenConfirm → Established. **Active** est l'état de **nouvelle tentative** quand Connect échoue.
+
+**Incohérence dans le cours** : le **texte** de la slide dit que, dans Active, la réussite envoie OPEN et mène à **Connect**, mais la **figure (p59)** montre une flèche **Active → OpenSent** (message OPEN). **[Ajout]** Le standard BGP correspond à la figure. À clarifier avec la professeure.
+
+**Mémo [Ajout]** : Idle = éteint ; Connect/Active = je cherche à obtenir TCP ; OpenSent = j'ai envoyé mon OPEN ; OpenConfirm = j'ai reçu ton OPEN, j'attends ton KEEPALIVE ; Established = les routes circulent.
+
+---
+
+## 33. Les attributs BGP
+
+**Principe [Cours]** : chaque **préfixe** est associé à des **attributs** qui permettent de **choisir la meilleure route** selon la politique de l'AS.
+
+**Les 4 catégories [Cours]**
+
+| Catégorie | Pris en charge ? | Propagé ? |
+|---|---|---|
+| **Well-Known Mandatory (WM)** | Obligatoire | **Oui** |
+| **Well-Known Discretionary (WD)** | Obligatoire | **Optionnel** |
+| **Optional Transitive (OT)** | Pas forcément | **Oui** |
+| **Optional Nontransitive (ON)** | Pas forcément | **Non**, peut être ignoré |
+
+**Les attributs [Cours]**
+
+| Attribut | Type | Description |
+|---|---|---|
+| **Next Hop** | WM | Adresse IP du **voisin eBGP** |
+| **AS Path** | WM | **Liste ordonnée des AS** traversés |
+| **Origin** | WM | Origine de la route : **IGP, EGP ou Incomplete** |
+| **Local Preference** | WD | Métrique pour les **routeurs internes**, afin de préférer certaines routes **externes** |
+| **Atomic Aggregate** | WD | Liste des AS supprimés après une **agrégation** |
+| **Aggregator** | OT | Identifiant et AS du routeur qui a fait l'agrégation |
+| **Community** | OT | **Marquage** de route |
+| **Cluster ID** | ON | **Cluster** d'origine |
+| **MED** | ON | Métrique pour les **routeurs externes**, afin de préférer certaines routes **internes** |
+| **Originator ID** | ON | Identifiant du **route reflector** |
+
+**Local Preference ou MED ? [Ajout]**
+
+| | Local Preference | MED |
+|---|---|---|
+| Qui décide | **Mon** AS, pour lui-même | Je **suggère** à l'AS voisin |
+| Concerne | Quelle **sortie** j'utilise (trafic sortant) | Quelle **entrée** le voisin utilise pour me joindre (trafic entrant) |
+| Reste | Dans mon AS | Envoyé au voisin |
+
+Dans le standard, la **Local Preference la plus haute** gagne et le **MED le plus bas** gagne. Autre rôle de l'**AS Path** : si un routeur voit **son propre numéro d'AS** dans le chemin, il **rejette** la route (détection de boucle). Ces deux points ne sont **pas dans les slides**.
+
+**Mémo** : **WM** = Next Hop, AS Path, Origin ; **WD** = Local Preference, Atomic Aggregate ; **OT** = Aggregator, Community ; **ON** = Cluster ID, MED, Originator ID.
+
+---
+
+## 34. Les limitations de BGP
+
+**[Cours]**
+
+- **Pas d'équilibrage de charge** entre plusieurs liens, et **pas de prise en compte de la congestion**.
+- Avec plusieurs fournisseurs de transit, certains liens peuvent être **congestionnés** et d'autres **peu utilisés**.
+- Un AS a **peu d'influence** sur les décisions des autres AS et **pas de contrôle fin du trafic entrant**.
+
+**Récapitulatif IGP / EGP [Cours]** : **IGP** (RIP, EIGRP, OSPF, IS-IS) = à l'**intérieur** d'un AS ; **EGP** = **entre** AS, c'est le protocole officiel d'Internet (**BGP**).
+
+**Commandes BGP** : le cours ne présente **aucune commande BGP**. Je n'en ai donc pas ajouté à [`ressources/commandes-reseau.md`](../../ressources/commandes-reseau.md).
+
+---
+
+## Erreurs fréquentes et confusions (BGP)
+
+| Confusion | Correction |
+|---|---|
+| BGP = un OSPF plus grand | BGP applique des **politiques** (attributs) entre AS ; OSPF calcule le plus court chemin dans **un** AS |
+| BGP remplace l'IGP dans l'AS | L'**IGP continue** de tourner ; iBGP transporte les routes **externes** |
+| Un seul FAI : il faut BGP | **Route par défaut** suffit ; BGP pour le **multi-homing** |
+| Les voisins BGP se découvrent seuls | Ils sont **configurés à la main sur les deux routeurs** |
+| eBGP = Internet, iBGP = réseau local | La différence est **même AS ou AS différents** |
+| iBGP retransmet à tous les voisins iBGP | **Non** : règle de non-transitivité, d'où le **full mesh** |
+| Route reflector = confédération | RR : routeur central + clients ; confédération : AS découpé en **sous-AS** |
+| KEEPALIVE annonce des routes | **UPDATE** annonce/retire des routes ; KEEPALIVE prouve que le routeur est vivant |
+| NOTIFICATION est un message normal | Il signale une **erreur** et **ferme** la session (retour à **Idle**) |
+| Local Preference = MED | **LP** : ma sortie (interne) ; **MED** : suggestion d'entrée à un voisin |
+| Active fait partie du chemin normal | Active est l'état de **nouvelle tentative TCP** |
+
+---
+
+## Points à retenir pour l'examen (BGP)
+
+- BGP = **EGP** entre AS, **backbone Internet** et FAI ; **MP-BGP** pour IPv6 ; **un seul FAI → route par défaut**, **multi-homing → BGP + AS propre**.
+- Voisins **configurés manuellement** ; **TCP port 179** ; **seul** protocole de routage sur TCP (fiabilité, erreurs, flux, retransmission).
+- **eBGP** (AS différents) ; **iBGP** (même AS, survit à une coupure de lien s'il y a un IGP).
+- **5 messages** : OPEN, KEEPALIVE (30 s), UPDATE, NOTIFICATION, ROUTE-REFRESH ; **90 s** sans UPDATE/KEEPALIVE = session fermée.
+- iBGP **non transitif** → **full mesh** : **n(n − 1)/2** ; solutions : **route reflectors** et **confédérations**.
+- **6 états** : Idle, Connect, Active, OpenSent, OpenConfirm, Established ; **13 événements**.
+- **4 catégories** d'attributs (WM, WD, OT, ON) ; WM = **Next Hop, AS Path, Origin**.
+- **Limitations** : pas d'équilibrage de charge, pas de gestion de la congestion, peu de contrôle du trafic entrant.
+
+---
+
+## Questions de révision (BGP)
+
+1. BGP est-il un IGP ou un EGP ? Qui l'utilise principalement ?
+2. Une entreprise a un seul FAI. A-t-elle besoin de BGP ? Et si elle en a deux ?
+3. Comment deux routeurs deviennent-ils voisins BGP, et sur quel port communiquent-ils ?
+4. Pourquoi BGP utilise-t-il TCP ?
+5. Quelle est la différence entre eBGP et iBGP ?
+6. Citez les 5 messages BGP. Lequel annonce les routes ?
+7. Que se passe-t-il après 90 secondes sans UPDATE ni KEEPALIVE ?
+8. Que signifie « iBGP n'est pas transitif » et quelle en est la conséquence ?
+9. Combien de sessions iBGP pour 8 routeurs en full mesh ? Et avec 1 route reflector et 7 clients ?
+10. Quelle est la différence entre un route reflector et une confédération ?
+11. Donnez, dans l'ordre, les états d'une session BGP qui réussit.
+12. Dans quel état le routeur attend-il le KEEPALIVE du voisin ? Où va-t-il s'il reçoit une NOTIFICATION ?
+13. Citez les trois attributs Well-Known Mandatory.
+14. Différence entre Local Preference et MED ? Lequel choisir pour que tous vos routeurs sortent par le FAI A ?
+15. Citez deux limitations de BGP.
+
+### Réponses
+
+1. **EGP**, utilisé entre **opérateurs et FAI** (backbone Internet).
+2. Un FAI : **non**, une **route par défaut** suffit. Deux FAI : **oui** (*multi-homing*), avec **son propre numéro d'AS**.
+3. Ils sont **configurés explicitement** sur les deux routeurs ; **TCP port 179**.
+4. TCP fournit **fiabilité, contrôle d'erreurs, contrôle de flux et retransmission** ; BGP n'a pas à les gérer.
+5. **eBGP** : entre AS différents ; **iBGP** : dans le même AS.
+6. OPEN, KEEPALIVE, UPDATE, NOTIFICATION, ROUTE-REFRESH ; **UPDATE** annonce (et retire) les routes.
+7. La **session est fermée**.
+8. Une route reçue par iBGP n'est **pas retransmise** aux autres voisins iBGP ; il faut donc un **full mesh**.
+9. 8 × 7 / 2 = **28** ; avec RR : **7**.
+10. **RR** : un routeur central avec des clients qui ne se connectent qu'à lui ; **confédération** : l'AS est découpé en **sous-AS**, masqués vers l'extérieur.
+11. Idle, Connect, OpenSent, OpenConfirm, Established.
+12. **OpenConfirm** ; **Idle**.
+13. **Next Hop, AS Path, Origin**.
+14. **LP** : choix de **ma** sortie, interne ; **MED** : suggestion à l'AS voisin pour l'entrée. Ici : **Local Preference**.
+15. Par exemple : **pas d'équilibrage de charge** ; **pas de prise en compte de la congestion** ; **peu de contrôle du trafic entrant**.
+
+---
+
+## Résumé de la partie BGP
+
+**BGP** est le **protocole EGP** d'Internet : il échange des routes **entre AS**, surtout entre **FAI**. Les voisins sont **configurés manuellement** et dialoguent par **TCP (port 179)**, ce qui évite à BGP de gérer la retransmission. **eBGP** relie des AS différents, **iBGP** des routeurs du même AS, en s'appuyant sur l'**IGP**. Cinq messages (**OPEN, KEEPALIVE, UPDATE, NOTIFICATION, ROUTE-REFRESH**) pilotent la session, décrite par un **automate de 6 états** jusqu'à **Established**. Comme iBGP **n'est pas transitif**, il faut un **full mesh**, dont le coût **n(n − 1)/2** est réduit par les **route reflectors** et les **confédérations**. Chaque préfixe porte des **attributs** (WM, WD, OT, ON) qui servent à appliquer une **politique de routage**. BGP ne gère ni l'**équilibrage de charge** ni la **congestion** et laisse peu de contrôle sur le **trafic entrant**.
+
 
